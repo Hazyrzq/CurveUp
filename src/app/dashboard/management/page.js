@@ -879,6 +879,74 @@ export default function ManajemenDashboard() {
                 {selectedWorkItemApprovedProgress}% approved · {selectedWorkItemReports.length} reports
               </p>
             </div>
+            {/* Planned weekly schedule of this work item (from the Cost Estimate W1..Wn columns) */}
+            {(() => {
+              const schedule = selectedWorkItem.jadwal_mingguan || [];
+              if (!schedule.length) {
+                return (
+                  <p className="border-b border-line px-5 py-4 text-xs text-ink-secondary">
+                    No weekly planned schedule is stored for this work item.
+                  </p>
+                );
+              }
+              const approvedByWeek = new Map();
+              selectedWorkItemReports
+                .filter((r) => String(r.status_verifikasi).toLowerCase() === 'approved')
+                .forEach((r) => {
+                  const w = Number(r.minggu_ke);
+                  approvedByWeek.set(w, (approvedByWeek.get(w) || 0) + Number(r.realisasi_bobot || 0));
+                });
+              let running = 0;
+              const rows = schedule.map((s) => {
+                running += Number(s.bobot);
+                return { ...s, kumulatif: Number(running.toFixed(2)), approved: approvedByWeek.get(Number(s.minggu_ke)) };
+              });
+              const totalPlanned = rows.length ? rows[rows.length - 1].kumulatif : 0;
+              return (
+                <div className="border-b border-line px-4 py-4 sm:px-5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h4 className="text-sm font-semibold text-ink">Planned weekly schedule</h4>
+                    <p className="text-xs text-ink-secondary">
+                      Week {rows[0].minggu_ke}–{rows[rows.length - 1].minggu_ke} · {rows.length} weeks · total {totalPlanned.toFixed(2)}% of {Number(selectedWorkItem.bobot_persen).toFixed(2)}% weight
+                    </p>
+                  </div>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full min-w-[420px] text-left text-xs">
+                      <thead className="text-ink-secondary">
+                        <tr className="border-b border-line">
+                          <th className="py-2 pr-4 font-medium">Week</th>
+                          {rows.map((r) => (
+                            <th key={r.minggu_ke} className="px-2 py-2 text-right font-medium">W{r.minggu_ke}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="tabular-nums">
+                        <tr className="border-b border-line">
+                          <td className="py-2 pr-4 text-ink-secondary">Planned weekly weight (%)</td>
+                          {rows.map((r) => (
+                            <td key={r.minggu_ke} className="px-2 py-2 text-right text-ink">{Number(r.bobot).toFixed(2)}</td>
+                          ))}
+                        </tr>
+                        <tr className="border-b border-line">
+                          <td className="py-2 pr-4 text-ink-secondary">Planned cumulative (%)</td>
+                          {rows.map((r) => (
+                            <td key={r.minggu_ke} className="px-2 py-2 text-right font-semibold text-ink">{r.kumulatif.toFixed(2)}</td>
+                          ))}
+                        </tr>
+                        <tr>
+                          <td className="py-2 pr-4 text-ink-secondary">Approved actual (%)</td>
+                          {rows.map((r) => (
+                            <td key={r.minggu_ke} className="px-2 py-2 text-right font-semibold text-orange-700">
+                              {r.approved != null ? Number(r.approved).toFixed(2) : '—'}
+                            </td>
+                          ))}
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
             {loading ? (
               <p className="px-5 py-8 text-center text-sm text-ink-secondary">Loading reports...</p>
             ) : selectedWorkItemReports.length === 0 ? (
@@ -1007,10 +1075,10 @@ export default function ManajemenDashboard() {
           </section>}
 
           {/* ── Main 2-column grid ── */}
-          {!selectedWorkItem && <div className="grid grid-cols-1 gap-5 xl:grid-cols-[1fr_280px]">
+          {!selectedWorkItem && <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
 
             {/* Left column */}
-            <div className="space-y-5">
+            <div className="min-w-0 space-y-5">
               {/* Kurva-S */}
               <section className="overflow-hidden surface">
                 <div className="border-b border-line px-5 py-4">
@@ -1221,6 +1289,123 @@ export default function ManajemenDashboard() {
                   </>
                 )}
               </section>
+
+              {/* Imported Cost Estimate data with weekly planned weights (W1..Wn) */}
+              {!loading && rabItems.length > 0 && (() => {
+                const maxWeek = rabItems.reduce(
+                  (max, it) => Math.max(max, ...(it.jadwal_mingguan || []).map((s) => Number(s.minggu_ke))),
+                  0
+                );
+                const weeks = Array.from({ length: maxWeek }, (_, i) => i + 1);
+                const weekValue = (it, w) => {
+                  const found = (it.jadwal_mingguan || []).find((s) => Number(s.minggu_ke) === w);
+                  return found ? Number(found.bobot) : 0;
+                };
+                const weeklyTotals = weeks.map((w) => rabItems.reduce((sum, it) => sum + weekValue(it, w), 0));
+                let run = 0;
+                const cumulative = weeklyTotals.map((v) => {
+                  run += v;
+                  return run;
+                });
+                const fmt = (v) => (v ? Number(v).toFixed(2) : '');
+                const downloadCsv = () => {
+                  const esc = (v) => {
+                    const s = String(v ?? '');
+                    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+                  };
+                  const header = ['Code', 'Work Item', 'Unit', 'Volume', 'Unit Price (IDR)', 'Total Price (IDR)', 'Weight (%)', ...weeks.map((w) => `W${w}`)];
+                  const lines = rabItems.map((it) => [
+                    it.kode_pekerjaan,
+                    it.nama_pekerjaan,
+                    it.satuan,
+                    Number(it.volume || 0),
+                    Number(it.harga_satuan ?? it.unit_price ?? 0),
+                    Number(it.total_harga ?? it.total_price ?? 0),
+                    Number(it.bobot_persen || 0),
+                    ...weeks.map((w) => fmt(weekValue(it, w))),
+                  ]);
+                  const csv = [header, ...lines].map((row) => row.map(esc).join(',')).join('\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement('a');
+                  link.href = url;
+                  link.download = `${(activeProject?.nama_proyek || 'project').replace(/[^a-z0-9]+/gi, '_')}_cost_estimate.csv`;
+                  link.click();
+                  URL.revokeObjectURL(url);
+                };
+                return (
+                  <section className="overflow-hidden surface">
+                    <div className="flex flex-col gap-2 border-b border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <h3 className="text-section text-ink">Cost Estimate Data</h3>
+                        <p className="mt-0.5 text-xs text-ink-secondary">
+                          Imported Cost Estimate with the planned weight (%) of each item per week (W1–W{maxWeek || 1}).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={downloadCsv}
+                        className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-line bg-surface px-3 py-2 text-xs font-semibold text-ink transition hover:border-orange-300 hover:text-orange-700"
+                      >
+                        <FileText className="h-4 w-4" /> Download CSV
+                      </button>
+                    </div>
+                    <div className="max-h-[420px] overflow-auto">
+                      <table className="w-max min-w-full text-left text-xs">
+                        <thead className="sticky top-0 z-[2] bg-canvas text-ink-secondary shadow-[inset_0_-1px_0_rgba(226,232,240,1)]">
+                          <tr>
+                            <th className="sticky left-0 z-[3] bg-canvas px-3 py-2.5 font-medium">Code</th>
+                            <th className="px-3 py-2.5 font-medium">Work Item</th>
+                            <th className="px-3 py-2.5 font-medium">Unit</th>
+                            <th className="px-3 py-2.5 text-right font-medium">Volume</th>
+                            <th className="px-3 py-2.5 text-right font-medium">Unit Price</th>
+                            <th className="px-3 py-2.5 text-right font-medium">Total Price</th>
+                            <th className="px-3 py-2.5 text-right font-medium">Weight (%)</th>
+                            {weeks.map((w) => (
+                              <th key={w} className="px-2.5 py-2.5 text-right font-medium">W{w}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-line tabular-nums">
+                          {rabItems.map((it) => (
+                            <tr key={it.id}>
+                              <td className="sticky left-0 z-[1] bg-surface px-3 py-2 font-mono text-ink-secondary">{it.kode_pekerjaan}</td>
+                              <td className="whitespace-nowrap px-3 py-2 text-ink">{it.nama_pekerjaan}</td>
+                              <td className="px-3 py-2 text-ink-secondary">{it.satuan}</td>
+                              <td className="px-3 py-2 text-right text-ink-secondary">{it.volume}</td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right text-ink-secondary">{formatIDR(it.harga_satuan ?? it.unit_price)}</td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right text-ink">{formatIDR(it.total_harga ?? it.total_price)}</td>
+                              <td className="px-3 py-2 text-right font-semibold text-orange-700">{Number(it.bobot_persen || 0).toFixed(2)}</td>
+                              {weeks.map((w) => (
+                                <td key={w} className="px-2.5 py-2 text-right text-ink">{fmt(weekValue(it, w))}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot className="bg-canvas tabular-nums">
+                          <tr className="border-t border-line">
+                            <td className="sticky left-0 z-[1] bg-canvas px-3 py-2" />
+                            <td className="whitespace-nowrap px-3 py-2 font-semibold text-ink" colSpan={5}>Planned weekly progress (%)</td>
+                            <td className="px-3 py-2 text-right font-semibold text-ink">
+                              {rabItems.reduce((sum, it) => sum + Number(it.bobot_persen || 0), 0).toFixed(2)}
+                            </td>
+                            {weeklyTotals.map((v, i) => (
+                              <td key={i} className="px-2.5 py-2 text-right font-semibold text-ink">{fmt(v)}</td>
+                            ))}
+                          </tr>
+                          <tr className="border-t border-line">
+                            <td className="sticky left-0 z-[1] bg-canvas px-3 py-2" />
+                            <td className="whitespace-nowrap px-3 py-2 font-semibold text-orange-700" colSpan={6}>Planned cumulative (%)</td>
+                            {cumulative.map((v, i) => (
+                              <td key={i} className="px-2.5 py-2 text-right font-semibold text-orange-700">{Number(v).toFixed(2)}</td>
+                            ))}
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </section>
+                );
+              })()}
             </div>
 
             {/* Right column: Info proyek + ringkasan laporan */}

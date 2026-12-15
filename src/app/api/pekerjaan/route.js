@@ -37,6 +37,31 @@ export async function GET(request) {
       [proyekId]
     );
 
+    // Weekly planned weights of every work item (from the imported Cost Estimate W1..Wn columns)
+    const scheduleRows = await query(
+      `SELECT wps.work_item_id, wps.week_number, wps.planned_weekly_weight
+       FROM weekly_planned_schedules wps
+       JOIN work_items wi ON wps.work_item_id = wi.id
+       WHERE wi.project_id = ?
+       ORDER BY wps.week_number ASC`,
+      [proyekId]
+    );
+    const scheduleByItem = new Map();
+    let maxWeek = 0;
+    (scheduleRows || []).forEach((row) => {
+      const week = Number(row.week_number);
+      const weight = Number(row.planned_weekly_weight || 0);
+      if (!week || weight === 0) return;
+      if (week > maxWeek) maxWeek = week;
+      const key = String(row.work_item_id);
+      if (!scheduleByItem.has(key)) scheduleByItem.set(key, []);
+      scheduleByItem.get(key).push({ minggu_ke: week, bobot: weight });
+    });
+    const itemsWithSchedule = (items || []).map((item) => ({
+      ...item,
+      jadwal_mingguan: scheduleByItem.get(String(item.id)) || [],
+    }));
+
     const proyekRows = await query(
       `SELECT
          id,
@@ -59,7 +84,8 @@ export async function GET(request) {
     return NextResponse.json({
       success: true,
       proyek: proyekRows?.[0] || null,
-      data: items || [],
+      data: itemsWithSchedule,
+      max_week: maxWeek,
     });
   } catch (error) {
     return NextResponse.json(
